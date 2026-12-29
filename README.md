@@ -20,6 +20,12 @@ Other flags:
 - `--web-threshold` and `--web-window`: 403/404 responses, and the window in minutes (default 20 in 5)
 - `--json-out`: also write the findings to a JSON file
 
+## Web UI
+
+There is also a local web interface for when dropping in a file is easier than typing flags. Run `python -m logsentry.web` and open http://127.0.0.1:8765. Pick an auth log, an access log, or both, change the thresholds if you want, and run the analysis. Findings can be viewed by rule or by IP, with a timeline on top, and downloaded as JSON.
+
+It only listens on 127.0.0.1, files are not uploaded anywhere, and nothing is saved between runs. It calls the same detection code as the command line, so the results match. The existing limits still apply: the auth.log year is guessed and the off-hours rule has no timezone handling.
+
 ## What it flags
 
 - 5+ failed SSH logins from one IP in 10 minutes
@@ -43,4 +49,4 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-The tests cover the parsers and all five rules, and GitHub Actions runs them on Python 3.9, 3.11 and 3.12.
+The tests cover the parsers and all five rules, and GitHub Actions runs them on Python 3.9, 3.11 and 3.12. The suite also covers the web server.
