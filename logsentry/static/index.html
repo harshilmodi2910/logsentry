@@ -42,6 +42,7 @@
         </button>
 
         <div id="input-body">
+          <h3 class="panel-title">Logs</h3>
           <div class="source" id="source-auth"></div>
           <div class="source" id="source-access"></div>
           <button type="button" class="button wide" id="use-samples" hidden>Use sample logs</button>
@@ -87,7 +88,14 @@
         <div class="chips" id="run-chips"></div>
       </div>
       <div class="notice error" id="error" role="alert" hidden></div>
-      <div class="empty" id="empty">No analysis yet. Add a log file or load the sample logs to get started.</div>
+      <div class="empty" id="empty">
+        <div class="empty-intro">
+          <p>No analysis yet. Add a log file or load the sample logs to get started.</p>
+          <button type="button" class="button" id="empty-samples" hidden>Use sample logs</button>
+        </div>
+        <h3>What gets checked</h3>
+        <ul class="rule-preview" id="rule-preview"></ul>
+      </div>
       <div id="output" hidden></div>
     </main>
   </div>

@@ -6,6 +6,7 @@
 const MAX_BYTES = 25 * 1024 * 1024;
 const MAX_LANES = 8;
 const PAGE_SIZE = 100;
+const LANE_ROW = 28;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SEVERITY_LABEL = { high: "High", medium: "Medium", low: "Low" };
 const SEVERITY_RANK = { high: 3, medium: 2, low: 1 };
@@ -16,6 +17,7 @@ const ICONS = {
   upload: "M8 10.5V3m0 0L5 6m3-3 3 3M3 10v3h10v-3",
   copy: "M6 6h7v7H6zM3.5 10V3H10",
   download: "M8 3v7.5m0 0 3-3m-3 3-3-3M3 12.5h10",
+  file: "M4 1.5h5l3 3v10H4zM9 1.5v3h3M6 8.5h4M6 11h4",
   check: "m3.5 8.5 3 3 6-7",
   high: "M8 2 14.5 13.5H1.5zM8 6.5v3.5M8 11.9v.1",
   medium: "M8 1.5 14.5 8 8 14.5 1.5 8z",
@@ -107,8 +109,10 @@ function showError(message) {
 /* Tooltip, shared by the timeline marks and the context tags */
 
 const tooltip = byId("tooltip");
+let tooltipTarget = null;
 
 function showTooltip(target, text) {
+  tooltipTarget = target;
   tooltip.textContent = text;
   tooltip.hidden = false;
   const box = target.getBoundingClientRect();
@@ -120,7 +124,15 @@ function showTooltip(target, text) {
 }
 
 function hideTooltip() {
+  tooltipTarget = null;
   tooltip.hidden = true;
+}
+
+// Tabbing to a mark can scroll the page, and that should not hide the tooltip
+// the focus just opened.
+function onScroll() {
+  if (tooltipTarget && tooltipTarget === document.activeElement) showTooltip(tooltipTarget, tooltip.textContent);
+  else hideTooltip();
 }
 
 function addTooltip(node, text) {
@@ -200,7 +212,7 @@ function renderSource(key, moveFocus) {
     });
     body.value = source.pasted;
   } else if (source.file) {
-    body = el("div", { class: "loaded" },
+    body = el("div", { class: "loaded" }, icon("file"),
       el("div", { class: "loaded-name" },
         el("div", { class: "mono", text: source.file.name }),
         el("div", { class: "hint", text: formatBytes(source.file.size) })),
@@ -221,8 +233,9 @@ function renderSource(key, moveFocus) {
       onchange: (event) => { if (event.target.files[0]) loadFile(key, event.target.files[0]); },
     });
     body = el("label", { class: "drop" }, input, icon("upload"),
-      el("strong", { text: "Choose a file or drop it here" }),
-      el("span", { class: "hint", text: info.hint }));
+      el("span", { class: "drop-text" },
+        el("strong", { text: "Choose a file or drop it here" }),
+        el("span", { class: "hint", text: info.hint })));
   }
 
   box.replaceChildren(
@@ -488,7 +501,7 @@ function showResult(result, sent) {
   announce(`Analysis finished. ${plural(state.findings.length, "finding")}.`);
   byId("results-heading").focus({ preventScroll: true });
   window.scrollTo(0, matchMedia("(max-width: 1023px)").matches
-    ? byId("results").getBoundingClientRect().top + scrollY - document.querySelector(".site-header").offsetHeight - 16
+    ? byId("results").getBoundingClientRect().top + scrollY - document.querySelector(".site-header").offsetHeight
     : 0);
 }
 
@@ -577,7 +590,7 @@ function clusterMarks(items, x) {
     const last = clusters[clusters.length - 1];
     const from = x(item.start.at);
     const to = Math.max(from, x(item.end.at));
-    if (last && from - last.to < 34) {
+    if (last && from - last.to < 44) {
       last.items.push(item);
       last.to = Math.max(last.to, to);
       if (item.end.at > last.end.at) last.end = item.end;
@@ -591,8 +604,8 @@ function clusterMarks(items, x) {
 function drawChart(box, groups, clock) {
   const width = Math.max(240, box.clientWidth);
   const narrow = width < 560;
-  const left = narrow ? 8 : 144;
-  const right = width - 36;
+  const left = narrow ? 16 : 152;
+  const right = width - 46;
   const items = groups.flatMap((group) => group.items);
   let min = Infinity;
   let max = -Infinity;
@@ -615,19 +628,21 @@ function drawChart(box, groups, clock) {
   let y = 0;
   for (const group of groups) {
     const rules = state.meta.rules.filter((rule) => group.rules.has(rule.key));
-    const top = y + (narrow ? 20 : 4);
-    const height = rules.length * 20;
+    const top = y + (narrow ? 24 : 4);
+    const height = rules.length * LANE_ROW;
     const label = group.ip.length > 17 && !narrow ? `${group.ip.slice(0, 16)}\u2026` : group.ip;
-    root.append(svg("text", {
-      class: "lane-label", x: narrow ? left : 0, y: narrow ? y + 14 : top + height / 2 + 4, text: label,
-    }));
+    root.append(
+      svg("rect", { class: "lane", x: 0, y, width, height: top + height + 4 - y, rx: 6 }),
+      svg("text", { class: "lane-label", x: 12, y: narrow ? y + 18 : top + height / 2 + 4, text: label }));
     rules.forEach((rule, index) => {
-      const middle = top + index * 20 + 10;
-      const own = group.items.filter((item) => item.rule.key === rule.key);
-      root.append(svg("line", { class: "lane-line", x1: left, x2: right, y1: middle, y2: middle }));
-      for (const cluster of clusterMarks(own, x)) marks.push(drawMark(cluster, rule, group.ip, middle));
+      const middle = top + index * LANE_ROW + LANE_ROW / 2;
+      const clusters = clusterMarks(group.items.filter((item) => item.rule.key === rule.key), x);
+      for (const cluster of clusters) {
+        // With several marks in a row the names would run into each other.
+        marks.push(drawMark(cluster, rule, group.ip, middle, clusters.length === 1 ? { left, width } : null));
+      }
     });
-    y = top + height + 4;
+    y = top + height + 8;
   }
 
   const withDate = max - min > 20 * 3600000;
@@ -637,7 +652,7 @@ function drawChart(box, groups, clock) {
     const text = new Date(at).toISOString();
     const position = x(at - shift);
     const label = (withDate ? `${text.slice(5, 10)} ` : "") + text.slice(11, step < 60000 ? 19 : 16);
-    root.append(svg("line", { class: "tick", x1: position, x2: position, y1: 0, y2: y + 4 }));
+    root.append(svg("line", { class: "tick", x1: position, x2: position, y1: 0, y2: y }));
     const half = label.length * 3.6;
     root.append(svg("text", {
       x: Math.min(Math.max(position, half), width - half), y: y + 18, "text-anchor": "middle", text: label,
@@ -646,25 +661,36 @@ function drawChart(box, groups, clock) {
   // Marks go last so the grid lines stay behind them.
   root.append(...marks);
   const first = new Date(items.reduce((low, item) => Math.min(low, item.start.at), Infinity) + shift).toISOString().slice(0, 10);
-  root.append(svg("text", { x: narrow ? left : 0, y: y + 36, text: `from ${first}${zone ? `, UTC${zone}` : ""}` }));
+  root.append(svg("text", { x: 12, y: y + 36, text: `from ${first}${zone ? `, UTC${zone}` : ""}` }));
   root.setAttribute("height", y + 42);
   box.replaceChildren(root);
 }
 
-function drawMark(cluster, rule, ip, y) {
+function drawMark(cluster, rule, ip, y, room) {
   const time = formatRange(cluster.start, cluster.end);
   const count = cluster.items.length;
   const lines = [ip, `${rule.title} (${SEVERITY_LABEL[rule.severity]})`, time];
   if (count > 1) lines.push(`${plural(count, "finding")} close together`);
   const isDot = count === 1 && cluster.items[0].moment;
   const start = isDot ? cluster.from - 5 : cluster.from;
-  const width = isDot ? 10 : Math.max(18, cluster.to - cluster.from);
+  const width = isDot ? 10 : Math.max(28, cluster.to - cluster.from);
+  const end = start + width;
   const mark = svg("g", { class: `mark sev-${rule.severity}`, tabindex: "0", role: "img", "aria-label": lines.join(", ") },
-    svg("rect", { class: "ring", x: start - 3, y: y - 8, width: width + 6, height: 16, rx: 8 }),
+    svg("rect", { class: "ring", x: start - 3, y: y - 12, width: width + 6, height: 24, rx: 8 }),
     isDot
       ? svg("circle", { class: "shape", cx: cluster.from, cy: y, r: 5 })
-      : svg("rect", { class: "shape", x: start, y: y - 5, width, height: 10, rx: 5 }),
-    svg("text", { x: start + width + 5, y: y + 4, text: SEVERITY_LABEL[rule.severity][0] }));
+      : svg("rect", { class: "shape", x: start, y: y - 9, width, height: 18, rx: 5 }),
+    svg("text", { x: end + 6, y: y + 4, text: SEVERITY_LABEL[rule.severity][0] }));
+
+  // Two rules can cover the same minutes, so name the mark wherever it fits.
+  const nameWidth = rule.title.length * 6.6;
+  if (width > nameWidth + 16) {
+    mark.append(svg("text", { class: "in-bar", x: start + 8, y: y + 4, text: rule.title }));
+  } else if (room && end + 20 + nameWidth < room.width) {
+    mark.append(svg("text", { class: "rule-name", x: end + 20, y: y + 4, text: rule.title }));
+  } else if (room && start - 8 - nameWidth > room.left) {
+    mark.append(svg("text", { class: "rule-name", x: start - 8, y: y + 4, "text-anchor": "end", text: rule.title }));
+  }
   addTooltip(mark, lines.join("\n"));
   return mark;
 }
@@ -777,7 +803,7 @@ function pathChips(paths) {
 
 function renderRule(rule, findings) {
   const heading = `rule-${rule.key}`;
-  const section = el("section", { class: "card", "aria-labelledby": heading },
+  const section = el("section", { class: `card rule-card${findings.length ? "" : " quiet"}`, "aria-labelledby": heading },
     el("div", { class: "rule-title" }, el("h3", { id: heading, text: rule.title }), severityLabel(rule.severity)),
     el("p", { class: "rule-description", text: rule.description }));
   if (!findings.length) {
@@ -829,6 +855,10 @@ function downloadJson() {
 function setUpEvents() {
   byId("form").addEventListener("submit", (event) => { event.preventDefault(); runAnalysis(); });
   byId("use-samples").addEventListener("click", useSamples);
+  byId("empty-samples").addEventListener("click", async () => {
+    await useSamples();
+    if (!byId("run").disabled) byId("run").focus();
+  });
   byId("reset-thresholds").addEventListener("click", () => {
     if (!state.meta) return;
     resetThresholds();
@@ -846,7 +876,7 @@ function setUpEvents() {
       runAnalysis();
     }
   });
-  window.addEventListener("scroll", hideTooltip, { passive: true });
+  window.addEventListener("scroll", onScroll, { passive: true });
   // A file dropped next to a drop zone would otherwise replace the page.
   for (const name of ["dragover", "drop"]) window.addEventListener(name, (event) => event.preventDefault());
 
@@ -874,6 +904,10 @@ async function start() {
   byId("version").textContent = `v${state.meta.version}`;
   byId("version").hidden = false;
   byId("use-samples").hidden = !state.meta.sample_available;
+  byId("empty-samples").hidden = !state.meta.sample_available;
+  byId("rule-preview").replaceChildren(...state.meta.rules.map((rule) => el("li", {},
+    severityLabel(rule.severity),
+    el("div", {}, el("strong", { text: rule.title }), el("p", { class: "muted", text: rule.description })))));
   resetThresholds();
   updateRunButton();
 }
