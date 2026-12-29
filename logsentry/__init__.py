@@ -2,10 +2,9 @@
 LogSentry, a small command line tool for spotting suspicious activity
 in SSH auth logs and web access logs.
 
-This is version 0.1, the first working pass. No automated tests yet,
-thresholds are not configurable from the command line yet, and the
-brute force detector uses a simpler fixed window approach instead of
-a true sliding window. Those are all things I want to add next.
+Version 0.2 replaced the fixed time buckets with a sliding window, added
+a rule for sensitive paths, and made the thresholds configurable from
+the command line. It can also write its findings as JSON.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
