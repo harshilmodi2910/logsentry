@@ -59,6 +59,30 @@ def test_meta(port):
     assert all(rule["title"] and rule["description"] for rule in meta["rules"])
 
 
+def test_page_and_security_headers(port):
+    response, body = request(port, "GET", "/")
+    assert response.status == 200
+    assert response.headers["Content-Type"].startswith("text/html")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Content-Security-Policy"] == (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+        "script-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+    )
+    assert b"LogSentry" in body
+
+
+def test_page_works_with_the_csp(port):
+    _, body = request(port, "GET", "/")
+    page = body.decode("utf-8")
+    assert " style=" not in page
+    assert "<style" not in page
+    assert " onclick=" not in page
+    assert page.count("<script") == page.count("<script src=")
+    for name in ("app.css", "app.js"):
+        assert f"/static/{name}" in page
+        assert request(port, "GET", f"/static/{name}")[0].status == 200
+
+
 def test_analyze_samples(port):
     status, result = analyze(port, auth_log=AUTH, access_log=ACCESS, thresholds=web.DEFAULT_THRESHOLDS)
     assert status == 200
