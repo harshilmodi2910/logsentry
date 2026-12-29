@@ -1,2 +1,2 @@
-# No external dependencies needed for this version.
-# pytest will be added here once the test suite is in place.
+# Nothing is needed to run LogSentry itself. pytest is only for the tests.
+pytest
