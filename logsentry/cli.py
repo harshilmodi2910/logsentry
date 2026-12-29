@@ -10,13 +10,9 @@ import argparse
 import sys
 from pathlib import Path
 
+from .analysis import analyze_events
 from .parser import parse_auth_log, parse_access_log
 from .detectors import (
-    detect_brute_force,
-    detect_login_after_failures,
-    detect_web_scanning,
-    detect_sensitive_paths,
-    detect_offhours_logins,
     SSH_BRUTE_FORCE_THRESHOLD,
     SSH_BRUTE_FORCE_WINDOW_MINUTES,
     WEB_SCAN_THRESHOLD,
@@ -58,33 +54,13 @@ def main(argv=None) -> int:
     if not args.auth_log and not args.access_log:
         arg_parser.error("provide at least one of --auth-log or --access-log")
 
-    brute_force_findings = []
-    login_after_failures_findings = []
-    offhours_findings = []
-    web_scan_findings = []
-    sensitive_path_findings = []
-
-    if args.auth_log:
-        ssh_events = parse_auth_log(args.auth_log)
-        brute_force_findings = detect_brute_force(
-            ssh_events, args.ssh_threshold, args.ssh_window
-        )
-        login_after_failures_findings = detect_login_after_failures(ssh_events)
-        offhours_findings = detect_offhours_logins(ssh_events)
-
-    if args.access_log:
-        web_events = parse_access_log(args.access_log)
-        web_scan_findings = detect_web_scanning(
-            web_events, args.web_threshold, args.web_window
-        )
-        sensitive_path_findings = detect_sensitive_paths(web_events)
-
-    findings = (
-        brute_force_findings,
-        login_after_failures_findings,
-        web_scan_findings,
-        sensitive_path_findings,
-        offhours_findings,
+    findings = analyze_events(
+        parse_auth_log(args.auth_log) if args.auth_log else [],
+        parse_access_log(args.access_log) if args.access_log else [],
+        ssh_threshold=args.ssh_threshold,
+        ssh_window=args.ssh_window,
+        web_threshold=args.web_threshold,
+        web_window=args.web_window,
     )
     # Piped output on Windows often uses a legacy code page, and one odd
     # byte in a username should not crash the whole report.

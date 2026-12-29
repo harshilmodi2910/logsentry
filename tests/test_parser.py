@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from logsentry import parser
-from logsentry.parser import parse_access_log, parse_auth_log
+from logsentry.parser import parse_access_lines, parse_access_log, parse_auth_lines, parse_auth_log
 
 SAMPLES = Path(__file__).parent / "sample_logs"
 
@@ -86,3 +86,15 @@ def test_access_log_skips_bad_lines(tmp_path):
 def test_sample_logs_parse():
     assert len(parse_auth_log(str(SAMPLES / "auth.log"))) == 19
     assert len(parse_access_log(str(SAMPLES / "access.log"))) == 28
+
+
+@pytest.mark.parametrize("name, from_file, from_lines", [
+    ("auth.log", parse_auth_log, parse_auth_lines),
+    ("access.log", parse_access_log, parse_access_lines),
+])
+def test_lines_and_file_give_the_same_events(name, from_file, from_lines):
+    path = SAMPLES / name
+    lines = path.read_text(encoding="utf-8").splitlines()
+    events = from_lines(lines)
+    assert events
+    assert events == from_file(str(path))

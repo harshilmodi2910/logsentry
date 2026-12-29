@@ -118,6 +118,22 @@ def _to_dict(finding) -> dict:
     return data
 
 
+def build_report_data(
+    brute_force_findings,
+    login_after_failures_findings,
+    web_scan_findings,
+    sensitive_path_findings,
+    offhours_findings,
+) -> dict:
+    return {
+        "brute_force": [_to_dict(f) for f in brute_force_findings],
+        "login_after_failures": [_to_dict(f) for f in login_after_failures_findings],
+        "web_scanning": [_to_dict(f) for f in web_scan_findings],
+        "sensitive_paths": [_to_dict(f) for f in sensitive_path_findings],
+        "offhours_logins": [_to_dict(f) for f in offhours_findings],
+    }
+
+
 def build_json_report(
     brute_force_findings,
     login_after_failures_findings,
@@ -125,11 +141,10 @@ def build_json_report(
     sensitive_path_findings,
     offhours_findings,
 ) -> str:
-    data = {
-        "brute_force": [_to_dict(f) for f in brute_force_findings],
-        "login_after_failures": [_to_dict(f) for f in login_after_failures_findings],
-        "web_scanning": [_to_dict(f) for f in web_scan_findings],
-        "sensitive_paths": [_to_dict(f) for f in sensitive_path_findings],
-        "offhours_logins": [_to_dict(f) for f in offhours_findings],
-    }
-    return json.dumps(data, indent=2)
+    return json.dumps(build_report_data(
+        brute_force_findings,
+        login_after_failures_findings,
+        web_scan_findings,
+        sensitive_path_findings,
+        offhours_findings,
+    ), indent=2)

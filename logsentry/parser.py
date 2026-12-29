@@ -11,7 +11,7 @@ felt safer and autocomplete actually works with it.
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 
 @dataclass
@@ -76,62 +76,66 @@ def _guess_year(month: int) -> int:
     return now.year
 
 
-def parse_auth_log(path: str) -> List[SSHEvent]:
+def parse_auth_lines(lines: Iterable[str]) -> List[SSHEvent]:
     events = []
-    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
 
-            match = _SSH_LINE_RE.match(line)
-            if not match:
-                continue
+        match = _SSH_LINE_RE.match(line)
+        if not match:
+            continue
 
-            month = _MONTHS.get(match.group("month"))
-            if month is None:
-                continue
-            day = int(match.group("day"))
-            year = _guess_year(month)
-            time_str = match.group("time")
+        month = _MONTHS.get(match.group("month"))
+        if month is None:
+            continue
+        day = int(match.group("day"))
+        year = _guess_year(month)
+        time_str = match.group("time")
 
-            try:
-                timestamp = datetime.strptime(
-                    f"{year}-{month:02d}-{day:02d} {time_str}", "%Y-%m-%d %H:%M:%S"
-                )
-            except ValueError:
-                continue
+        try:
+            timestamp = datetime.strptime(
+                f"{year}-{month:02d}-{day:02d} {time_str}", "%Y-%m-%d %H:%M:%S"
+            )
+        except ValueError:
+            continue
 
-            message = match.group("message")
+        message = match.group("message")
 
-            failed = _SSH_FAILED_RE.match(message)
-            if failed:
-                events.append(SSHEvent(
-                    timestamp=timestamp,
-                    ip=failed.group("ip"),
-                    event_type="failed",
-                    username=failed.group("user"),
-                ))
-                continue
+        failed = _SSH_FAILED_RE.match(message)
+        if failed:
+            events.append(SSHEvent(
+                timestamp=timestamp,
+                ip=failed.group("ip"),
+                event_type="failed",
+                username=failed.group("user"),
+            ))
+            continue
 
-            accepted = _SSH_ACCEPTED_RE.match(message)
-            if accepted:
-                events.append(SSHEvent(
-                    timestamp=timestamp,
-                    ip=accepted.group("ip"),
-                    event_type="accepted",
-                    username=accepted.group("user"),
-                ))
-                continue
+        accepted = _SSH_ACCEPTED_RE.match(message)
+        if accepted:
+            events.append(SSHEvent(
+                timestamp=timestamp,
+                ip=accepted.group("ip"),
+                event_type="accepted",
+                username=accepted.group("user"),
+            ))
+            continue
 
-            # "Invalid user X from IP" lines usually show up right next to
-            # a matching "Failed password for invalid user" line for the
-            # same attempt, so counting both would double count the same
-            # login attempt. I'm skipping these on their own for now.
-            if _SSH_INVALID_USER_RE.match(message):
-                continue
+        # "Invalid user X from IP" lines usually show up right next to
+        # a matching "Failed password for invalid user" line for the
+        # same attempt, so counting both would double count the same
+        # login attempt. I'm skipping these on their own for now.
+        if _SSH_INVALID_USER_RE.match(message):
+            continue
 
     return events
+
+
+def parse_auth_log(path: str) -> List[SSHEvent]:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+        return parse_auth_lines(f)
 
 
 # Matches Apache/Nginx combined log format, e.g.:
@@ -143,32 +147,36 @@ _WEB_LINE_RE = re.compile(
 )
 
 
-def parse_access_log(path: str) -> List[WebEvent]:
+def parse_access_lines(lines: Iterable[str]) -> List[WebEvent]:
     events = []
-    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
 
-            match = _WEB_LINE_RE.match(line)
-            if not match:
-                continue
+        match = _WEB_LINE_RE.match(line)
+        if not match:
+            continue
 
-            try:
-                timestamp = datetime.strptime(match.group("timestamp"), "%d/%b/%Y:%H:%M:%S %z")
-                size_str = match.group("size")
-                size = None if size_str == "-" else int(size_str)
-            except ValueError:
-                continue
+        try:
+            timestamp = datetime.strptime(match.group("timestamp"), "%d/%b/%Y:%H:%M:%S %z")
+            size_str = match.group("size")
+            size = None if size_str == "-" else int(size_str)
+        except ValueError:
+            continue
 
-            events.append(WebEvent(
-                timestamp=timestamp,
-                ip=match.group("ip"),
-                method=match.group("method"),
-                path=match.group("path"),
-                status=int(match.group("status")),
-                size=size,
-            ))
+        events.append(WebEvent(
+            timestamp=timestamp,
+            ip=match.group("ip"),
+            method=match.group("method"),
+            path=match.group("path"),
+            status=int(match.group("status")),
+            size=size,
+        ))
 
     return events
+
+
+def parse_access_log(path: str) -> List[WebEvent]:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+        return parse_access_lines(f)
