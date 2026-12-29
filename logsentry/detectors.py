@@ -1,21 +1,20 @@
 """
 Detection logic for LogSentry.
 
-Note to future me: brute force and web scanning detection here use
-fixed time buckets instead of a true sliding window. An attack that
-straddles two buckets, like three failures right before a boundary and
-three more right after, can slip past the threshold even though it's
-really six failures in a short stretch of time. That's a real gap. The
-plan is to replace this with a proper sliding window later, using a
-per-IP list of timestamps that gets trimmed as it goes. For now this
-simpler version still catches straightforward brute force attempts,
-which covers most of what you'd actually see.
+Brute force and web scanning use a real sliding window: timestamps are
+sorted per IP and the window moves one event at a time. The first
+version counted events in fixed time buckets, which missed attacks that
+happened to straddle a bucket edge.
+
+Windows that overlap are merged into one finding, so a long attack shows
+up once with its full start and end time instead of once per event. That
+also means a finding can cover more time than the window setting.
 """
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List, Tuple
 
 from .parser import SSHEvent, WebEvent
 
@@ -26,6 +25,29 @@ WEB_SCAN_THRESHOLD = 20
 WEB_SCAN_WINDOW_MINUTES = 5
 OFFHOURS_START_HOUR = 22
 OFFHOURS_END_HOUR = 5
+
+# Matched exactly, after dropping any query string. Prefix matching would
+# catch more, but it would also flag every page under a real /admin area.
+SENSITIVE_PATHS = frozenset([
+    "/.aws/credentials",
+    "/.env",
+    "/.git/config",
+    "/.htaccess",
+    "/.htpasswd",
+    "/.ssh/id_rsa",
+    "/admin",
+    "/admin.php",
+    "/admin/login",
+    "/backup.zip",
+    "/config.php",
+    "/db.sql",
+    "/phpmyadmin",
+    "/server-status",
+    "/wp-admin",
+    "/wp-config.php",
+    "/wp-login.php",
+    "/xmlrpc.php",
+])
 
 
 @dataclass
@@ -53,21 +75,42 @@ class WebScanFinding:
 
 
 @dataclass
+class SensitivePathFinding:
+    ip: str
+    count: int
+    paths: List[str]
+    first_seen: datetime
+    last_seen: datetime
+
+
+@dataclass
 class OffHoursFinding:
     ip: str
     username: str
     login_time: datetime
 
 
-def _bucket_start(timestamp: datetime, window_minutes: int) -> datetime:
+def _find_bursts(
+    timestamps: List[datetime], threshold: int, window_minutes: int
+) -> List[Tuple[int, datetime, datetime]]:
     """
-    Rounds a timestamp down to the start of its fixed size bucket.
-    This assumes window_minutes divides evenly into 60, which is true
-    for the 10 and 5 minute defaults used here. Wasn't worth handling
-    the general case since thresholds aren't configurable yet anyway.
+    Returns (count, start, end) for each stretch of time where at least
+    `threshold` events fall within `window_minutes` of each other.
     """
-    minute_bucket = (timestamp.minute // window_minutes) * window_minutes
-    return timestamp.replace(minute=minute_bucket, second=0, microsecond=0)
+    ordered = sorted(timestamps)
+    window = timedelta(minutes=window_minutes)
+    bursts = []  # [first index, last index] pairs
+    left = 0
+    for right in range(len(ordered)):
+        while ordered[right] - ordered[left] > window:
+            left += 1
+        if right - left + 1 < threshold:
+            continue
+        if bursts and left <= bursts[-1][1]:
+            bursts[-1][1] = right
+        else:
+            bursts.append([left, right])
+    return [(last - first + 1, ordered[first], ordered[last]) for first, last in bursts]
 
 
 def detect_brute_force(
@@ -75,21 +118,20 @@ def detect_brute_force(
     threshold: int = SSH_BRUTE_FORCE_THRESHOLD,
     window_minutes: int = SSH_BRUTE_FORCE_WINDOW_MINUTES,
 ) -> List[BruteForceFinding]:
-    buckets = defaultdict(list)
+    timestamps_by_ip = defaultdict(list)
     for event in events:
         if event.event_type != "failed":
             continue
-        key = (event.ip, _bucket_start(event.timestamp, window_minutes))
-        buckets[key].append(event.timestamp)
+        timestamps_by_ip[event.ip].append(event.timestamp)
 
     findings = []
-    for (ip, bucket_start), timestamps in buckets.items():
-        if len(timestamps) >= threshold:
+    for ip, timestamps in timestamps_by_ip.items():
+        for count, start, end in _find_bursts(timestamps, threshold, window_minutes):
             findings.append(BruteForceFinding(
                 ip=ip,
-                count=len(timestamps),
-                window_start=bucket_start,
-                window_end=bucket_start + timedelta(minutes=window_minutes),
+                count=count,
+                window_start=start,
+                window_end=end,
             ))
     return findings
 
@@ -124,22 +166,45 @@ def detect_web_scanning(
     threshold: int = WEB_SCAN_THRESHOLD,
     window_minutes: int = WEB_SCAN_WINDOW_MINUTES,
 ) -> List[WebScanFinding]:
-    buckets = defaultdict(list)
+    timestamps_by_ip = defaultdict(list)
     for event in events:
         if event.status not in (403, 404):
             continue
-        key = (event.ip, _bucket_start(event.timestamp, window_minutes))
-        buckets[key].append(event.timestamp)
+        timestamps_by_ip[event.ip].append(event.timestamp)
 
     findings = []
-    for (ip, bucket_start), timestamps in buckets.items():
-        if len(timestamps) >= threshold:
+    for ip, timestamps in timestamps_by_ip.items():
+        for count, start, end in _find_bursts(timestamps, threshold, window_minutes):
             findings.append(WebScanFinding(
                 ip=ip,
-                count=len(timestamps),
-                window_start=bucket_start,
-                window_end=bucket_start + timedelta(minutes=window_minutes),
+                count=count,
+                window_start=start,
+                window_end=end,
             ))
+    return findings
+
+
+def detect_sensitive_paths(events: List[WebEvent]) -> List[SensitivePathFinding]:
+    """
+    One finding per IP. The response status is ignored on purpose, since
+    a 200 on one of these paths is worse news than a 404.
+    """
+    hits_by_ip = defaultdict(list)
+    for event in events:
+        path = event.path.split("?", 1)[0]
+        if path in SENSITIVE_PATHS:
+            hits_by_ip[event.ip].append((event.timestamp, path))
+
+    findings = []
+    for ip, hits in hits_by_ip.items():
+        hits.sort(key=lambda hit: hit[0])
+        findings.append(SensitivePathFinding(
+            ip=ip,
+            count=len(hits),
+            paths=list(dict.fromkeys(path for _, path in hits)),
+            first_seen=hits[0][0],
+            last_seen=hits[-1][0],
+        ))
     return findings
 
 

@@ -78,7 +78,7 @@ def _guess_year(month: int) -> int:
 
 def parse_auth_log(path: str) -> List[SSHEvent]:
     events = []
-    with open(path, "r", errors="replace") as f:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -145,7 +145,7 @@ _WEB_LINE_RE = re.compile(
 
 def parse_access_log(path: str) -> List[WebEvent]:
     events = []
-    with open(path, "r", errors="replace") as f:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -157,11 +157,10 @@ def parse_access_log(path: str) -> List[WebEvent]:
 
             try:
                 timestamp = datetime.strptime(match.group("timestamp"), "%d/%b/%Y:%H:%M:%S %z")
+                size_str = match.group("size")
+                size = None if size_str == "-" else int(size_str)
             except ValueError:
                 continue
-
-            size_str = match.group("size")
-            size = None if size_str == "-" else int(size_str)
 
             events.append(WebEvent(
                 timestamp=timestamp,
